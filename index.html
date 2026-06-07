@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0
+        }
+
+        body {
+            background: #000;
+            font-family: 'Segoe UI', sans-serif;
+            overflow: hidden
+        }
+
+        #wrap {
+            position: relative;
+            width: 100%;
+            height: 100%
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%
+        }
+
+        #hud {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none
+        }
+
+        .scene-label {
+            position: absolute;
+            top: 14px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            color: #fff;
+            font-size: 13px;
+            font-weight: 500;
+            padding: 6px 20px;
+            border-radius: 20px;
+            border: 0.5px solid rgba(255, 255, 255, 0.15);
+            white-space: nowrap;
+            backdrop-filter: blur(8px)
+        }
+
+        .cam-label {
+            position: absolute;
+            top: 14px;
+            left: 14px;
+            background: rgba(255, 255, 255, 0.08);
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 10px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            border: 0.5px solid rgba(255, 255, 255, 0.1)
+        }
+
+        .step-bar {
+            position: absolute;
+            bottom: 52px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 6px
+        }
+
+        .step-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.2);
+            transition: all .4s
+        }
+
+        .step-dot.active {
+            background: #1D9E75;
+            transform: scale(1.4)
+        }
+
+        .step-dot.done {
+            background: rgba(29, 158, 117, 0.5)
+        }
+
+        .btns {
+            position: absolute;
+            bottom: 14px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 8px;
+            pointer-events: all
+        }
+
+        .btn {
+            font-size: 12px;
+            padding: 6px 16px;
+            border-radius: 20px;
+            border: 0.5px solid rgba(255, 255, 255, 0.2);
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            cursor: pointer;
+            font-family: inherit;
+            backdrop-filter: blur(8px);
+            transition: all .2s
+        }
+
+        .btn:hover {
+            background: rgba(255, 255, 255, 0.2)
+        }
+
+        .btn.go {
+            background: #1D9E75;
+            border-color: #1D9E75
+        }
+
+        .info-box {
+            position: absolute;
+            bottom: 80px;
+            right: 14px;
+            background: rgba(0, 0, 0, 0.75);
+            border: 0.5px solid rgba(255, 255, 255, 0.12);
+            border-radius: 10px;
+            padding: 10px 14px;
+            max-width: 180px;
+            backdrop-filter: blur(8px)
+        }
+
+        .info-title {
+            font-size: 11px;
+            font-weight: 500;
+            color: #fff;
+            margin-bottom: 4px
+        }
+
+        .info-sub {
+            font-size: 10px;
+            color: rgba(255, 255, 255, 0.5);
+            line-height: 1.5
+        }
+    </style>
+</head>
+
+<body>
+    <div id="wrap">
+        <canvas id="c"></canvas>
+        <div id="hud">
+            <div class="cam-label" id="camLabel">📷 CAM 1 — Road View</div>
+            <div class="scene-label" id="sceneLabel">Scene Loading...</div>
+            <div class="step-bar" id="stepBar"></div>
+            <div class="info-box" id="infoBox">
+                <div class="info-title" id="infoTitle">NightShield</div>
+                <div class="info-sub" id="infoSub">Auto High Beam Glare Blocker</div>
+            </div>
+            <div class="btns">
+                <button class="btn" onclick="prevScene()">← Prev</button>
+                <button class="btn go" onclick="toggleAuto()" id="autoBtn">▶ Auto Play</button>
+                <button class="btn" onclick="nextScene()">Next →</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('c');
+        const ctx = canvas.getContext('2d');
+        const wrap = document.getElementById('wrap');
+        let W, H, DPR = window.devicePixelRatio || 1;
+
+        function resize() {
+            W = wrap.offsetWidth;
+            H = Math.min(460, window.innerHeight || 460);
+            canvas.style.width = W + 'px';
+            canvas.style.height = H + 'px';
+            canvas.width = W * DPR;
+            canvas.height = H * DPR;
+            ctx.scale(DPR, DPR);
+            wrap.style.height = H + 'px';
+        }
+        resize();
+        window.addEventListener('resize', () => { resize(); });
+
+        // ===================== STATE =====================
+        let scene = 0;
+        let sceneT = 0;
+        let globalT = 0;
+        let autoPlay = false;
+        let autoTimer = null;
+        const SCENE_DUR = 280;
+
+        const SCENES = [
+            { cam: '📷 CAM 1 — Aerial Road View', label: 'Two cars approaching on a night highway', info: 'The Setup', sub: 'Oncoming car has high beams ON. Your car is coming from opposite direction.' },
+            { cam: '📷 CAM 2 — Driver POV (No System)', label: 'What you see WITHOUT NightShield', info: 'The Problem', sub: 'High beam completely blinds the driver. 3 seconds of zero visibility.' },
+            { cam: '📷 CAM 3 — Front of Your Car', label: 'NightShield sensors detect the glare source', info: 'Detection', sub: '5 LDR sensors across windshield. Bright zone drops resistance to ~1kΩ.' },
+            { cam: '📷 CAM 4 — Inside Dashboard', label: 'Arduino processes and locates glare zone', info: 'Processing', sub: 'Arduino reads all 5 LDRs every 50ms. Finds the brightest sensor.' },
+            { cam: '📷 CAM 5 — Windshield Close-Up', label: 'LCD strip rotates and darkens glare zone', info: 'Blocking', sub: 'Servo rotates strip. LCD darkens in <1ms. Only 3% of windshield blocked.' },
+            { cam: '📷 CAM 6 — Driver POV (System ON)', label: 'What you see WITH NightShield active', info: 'The Result', sub: 'Road is clearly visible. Pedestrian visible. Glare zone blocked precisely.' },
+            { cam: '📷 CAM 7 — Full System Overview', label: 'NightShield — Complete system at a glance', info: 'Summary', sub: '₹960. Works on ANY car. No commercial product does this from receiver side.' },
+        ];
+
+        // ===================== UI =====================
+        const stepBar = document.getElementById('stepBar');
+        SCENES.forEach((_, i) => {
+            const d = document.createElement('div');
+            d.className = 'step-dot'; d.id = 'dot' + i; stepBar.appendChild(d);
+        });
+
+        function updateUI() {
+            document.getElementById('camLabel').textContent = SCENES[scene].cam;
+            document.getElementById('sceneLabel').textContent = SCENES[scene].label;
+            document.getElementById('infoTitle').textContent = SCENES[scene].info;
+            document.getElementById('infoSub').textContent = SCENES[scene].sub;
+            SCENES.forEach((_, i) => {
+                const d = document.getElementById('dot' + i);
+                d.className = 'step-dot' + (i === scene ? ' active' : i < scene ? ' done' : '');
+            });
+        }
+
+        function nextScene() { if (scene < SCENES.length - 1) { scene++; sceneT = 0; updateUI(); } }
+        function prevScene() { if (scene > 0) { scene--; sceneT = 0; updateUI(); } }
+        function toggleAuto() {
+            autoPlay = !autoPlay;
+            document.getElementById('autoBtn').textContent = autoPlay ? '⏸ Pause' : '▶ Auto Play';
+            document.getElementById('autoBtn').classList.toggle('go', !autoPlay);
+            if (autoPlay) runAuto(); else clearTimeout(autoTimer);
+        }
+        function runAuto() {
+            if (!autoPlay) return;
+            autoTimer = setTimeout(() => {
+                if (scene < SCENES.length - 1) { scene++; sceneT = 0; updateUI(); runAuto(); }
+                else { scene = 0; sceneT = 0; updateUI(); runAuto(); }
+            }, 4000);
+        }
+        updateUI();
+
+        // ===================== MATH =====================
+        function lerp(a, b, t) { return a + (b - a) * Math.min(1, Math.max(0, t)); }
+        function easeOut(t) { return 1 - (1 - t) * (1 - t); }
+        function easeInOut(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+        function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+
+        // ===================== DRAWING PRIMITIVES =====================
+        function sky(topColor, bottomColor) {
+            const g = ctx.createLinearGradient(0, 0, 0, H);
+            g.addColorStop(0, topColor); g.addColorStop(1, bottomColor);
+            ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        }
+
+        function stars(alpha = 0.6) {
+            const s = [[0.05, 0.04], [0.15, 0.08], [0.28, 0.03], [0.45, 0.07], [0.6, 0.02], [0.72, 0.09], [0.85, 0.05], [0.92, 0.1], [0.35, 0.12], [0.55, 0.15], [0.8, 0.14], [0.1, 0.18]];
+            s.forEach(([x, y]) => {
+                const tw = Math.sin(globalT * 0.02 + x * 20) * 0.3 + 0.7;
+                ctx.fillStyle = `rgba(255,255,255,${alpha * tw})`;
+                ctx.beginPath(); ctx.arc(x * W, y * H, 0.9, 0, Math.PI * 2); ctx.fill();
+            });
+        }
+
+        // ===================== SCENE 0 — AERIAL ROAD VIEW =====================
+        function drawScene0() {
+            const f = easeOut(clamp(sceneT / 40, 0, 1));
+            sky('#030310', '#0a0a1e');
+            stars(0.5);
+
+            // Road going into horizon - top down perspective
+            const vx = W / 2, vy = H * 0.2;
+            // road fill
+            ctx.fillStyle = '#0d0d1a';
+            ctx.beginPath();
+            ctx.moveTo(vx - W * 0.38, H); ctx.lineTo(vx + W * 0.38, H);
+            ctx.lineTo(vx + W * 0.06, vy); ctx.lineTo(vx - W * 0.06, vy);
+            ctx.closePath(); ctx.fill();
+
+            // Road markings
+            ctx.strokeStyle = 'rgba(255,240,100,0.25)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(vx - W * 0.38, H); ctx.lineTo(vx - W * 0.06, vy); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(vx + W * 0.38, H); ctx.lineTo(vx + W * 0.06, vy); ctx.stroke();
+            // center dashes
+            for (let i = 0; i < 10; i++) {
+                const t1 = i / 10, t2 = (i + 0.4) / 10;
+                ctx.strokeStyle = `rgba(255,255,100,${lerp(0.5, 0.05, t1)})`;
+                ctx.lineWidth = lerp(2, 0.3, t1);
+                ctx.beginPath();
+                ctx.moveTo(lerp(vx, vx, t1), lerp(H, vy, t1));
+                ctx.lineTo(lerp(vx, vx, t2), lerp(H, vy, t2));
+                ctx.stroke();
+            }
+
+            // Trees/sides
+            [[-0.42, -0.1], [0.42, 0.1]].forEach(([ox, oy], side) => {
+                for (let i = 0; i < 6; i++) {
+                    const ty = (i / 6);
+                    const tx = lerp(H, vy, ty);
+                    const tsx = W * (lerp(Math.abs(ox), 0.06, ty)) * (side === 0 ? -1 : 1) + vx;
+                    ctx.fillStyle = `rgba(10,40,15,${lerp(0.9, 0.2, ty)})`;
+                    ctx.beginPath(); ctx.arc(tsx, tx, lerp(18, 6, ty), 0, Math.PI * 2); ctx.fill();
+                }
+            });
+
+            // ONCOMING CAR (top, coming down toward viewer)
+            const onY = lerp(H * 0.35, H * 0.55, easeInOut(clamp(sceneT / 120, 0, 1)));
+            drawAerialCar(vx - W * 0.08, onY, '#1a0a3e', true, f);
+
+            // YOUR CAR (bottom, going up)
+            const myY = lerp(H * 0.9, H * 0.72, easeInOut(clamp(sceneT / 120, 0, 1)));
+            drawAerialCar(vx + W * 0.08, myY, '#051a0a', false, f);
+
+            // High beam rays from oncoming car
+            if (sceneT > 40) {
+                const ba = clamp((sceneT - 40) / 30, 0, 1);
+                const grad = ctx.createRadialGradient(vx - W * 0.08, onY + 20, 0, vx - W * 0.08, onY + 20, W * 0.35);
+                grad.addColorStop(0, `rgba(255,230,80,${0.4 * ba})`);
+                grad.addColorStop(0.4, `rgba(255,200,50,${0.15 * ba})`);
+                grad.addColorStop(1, 'rgba(255,180,30,0)');
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(vx - W * 0.08, onY + 20, W * 0.35, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Labels
+            if (f > 0.3) {
+                floatLabel(vx - W * 0.08, onY - 35, 'Oncoming Car', 'HIGH BEAM ON', '#FCDE5A', f);
+                floatLabel(vx + W * 0.08, myY - 35, 'Your Car', 'NightShield', '#1D9E75', f);
+            }
+        }
+
+        function drawAerialCar(x, y, color, headlightsOn, alpha) {
+            ctx.globalAlpha = alpha;
+            // body
+            ctx.fillStyle = color;
+            ctx.beginPath(); ctx.roundRect(x - 14, y - 28, 28, 56, 5); ctx.fill();
+            // roof
+            ctx.fillStyle = color === '#1a0a3e' ? '#2a1558' : '#0a2814';
+            ctx.beginPath(); ctx.roundRect(x - 9, y - 16, 18, 32, 4); ctx.fill();
+            // wheels
+            ctx.fillStyle = '#111';
+            [[-16, -18], [16, -18], [-16, 18], [16, 18]].forEach(([ox, oy]) => {
+                ctx.beginPath(); ctx.ellipse(x + ox, y + oy, 5, 5, 0, 0, Math.PI * 2); ctx.fill();
+            });
+            // headlights
+            if (headlightsOn) {
+                ctx.fillStyle = 'rgba(255,230,80,0.95)';
+                ctx.beginPath(); ctx.arc(x - 8, y + 28, 4, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(x + 8, y + 28, 4, 0, Math.PI * 2); ctx.fill();
+                // beams
+                const bg = ctx.createLinearGradient(x, y + 28, x, y + 120);
+                bg.addColorStop(0, 'rgba(255,230,80,0.35)');
+                bg.addColorStop(1, 'rgba(255,220,50,0)');
+                ctx.fillStyle = bg;
+                ctx.beginPath();
+                ctx.moveTo(x - 8, y + 30); ctx.lineTo(x - 40, y + 120); ctx.lineTo(x + 40, y + 120); ctx.lineTo(x + 8, y + 30);
+                ctx.closePath(); ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        // ===================== SCENE 1 — DRIVER POV NO SYSTEM =====================
+        function drawScene1() {
+            // Blinding glare POV
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            sky('#030308', '#08080f');
+            stars(0.2);
+
+            // Windshield frame
+            drawWindshieldFrame(false);
+
+            // Road ahead through windshield
+            const rg = ctx.createLinearGradient(0, H * 0.45, 0, H * 0.9);
+            rg.addColorStop(0, '#0a0a14'); rg.addColorStop(1, '#141420');
+            ctx.fillStyle = rg;
+            ctx.beginPath();
+            ctx.moveTo(W * 0.18, H * 0.45); ctx.lineTo(W * 0.82, H * 0.45);
+            ctx.lineTo(W * 0.95, H * 0.9); ctx.lineTo(W * 0.05, H * 0.9);
+            ctx.closePath(); ctx.fill();
+
+            // Road lines
+            ctx.strokeStyle = 'rgba(255,255,100,0.15)'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(W * 0.5, H * 0.45); ctx.lineTo(W * 0.5, H * 0.9); ctx.stroke();
+
+            // MASSIVE GLARE from oncoming car
+            const pulse = Math.sin(globalT * 0.05) * 0.05 + 0.95;
+            const glareSize = W * 0.55 * pulse;
+            const gx = W * 0.35, gy = H * 0.52;
+            const gg = ctx.createRadialGradient(gx, gy, 0, gx, gy, glareSize);
+            gg.addColorStop(0, `rgba(255,255,200,${0.98 * f})`);
+            gg.addColorStop(0.08, `rgba(255,240,100,${0.9 * f})`);
+            gg.addColorStop(0.2, `rgba(255,210,50,${0.7 * f})`);
+            gg.addColorStop(0.5, `rgba(255,180,20,${0.3 * f})`);
+            gg.addColorStop(1, 'rgba(255,150,0,0)');
+            ctx.fillStyle = gg;
+            ctx.beginPath(); ctx.arc(gx, gy, glareSize, 0, Math.PI * 2); ctx.fill();
+
+            // Oncoming car silhouette
+            if (sceneT > 20) {
+                const ca = clamp((sceneT - 20) / 30, 0, 1);
+                ctx.fillStyle = `rgba(20,10,50,${ca})`;
+                ctx.beginPath(); ctx.roundRect(W * 0.28, H * 0.46, W * 0.14, H * 0.08, 4); ctx.fill();
+                // headlights on car
+                ctx.fillStyle = `rgba(255,255,200,${ca})`;
+                ctx.beginPath(); ctx.arc(W * 0.3, H * 0.49, 5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(W * 0.4, H * 0.49, 5, 0, Math.PI * 2); ctx.fill();
+            }
+
+            // BLINDED text
+            if (sceneT > 50) {
+                const ta = clamp((sceneT - 50) / 20, 0, 1) * Math.abs(Math.sin(globalT * 0.04));
+                ctx.fillStyle = `rgba(255,80,50,${ta * 0.9})`;
+                ctx.font = `500 ${H * 0.05}px sans-serif`; ctx.textAlign = 'center';
+                ctx.fillText('DRIVER BLINDED!', W * 0.65, H * 0.58);
+                ctx.font = `${H * 0.025}px sans-serif`;
+                ctx.fillStyle = `rgba(255,180,100,${ta * 0.8})`;
+                ctx.fillText('3 seconds of zero visibility', W * 0.65, H * 0.62);
+            }
+
+            // danger stats
+            if (sceneT > 70) {
+                const da = clamp((sceneT - 70) / 20, 0, 1);
+                ctx.fillStyle = `rgba(220,50,50,${da * 0.8})`;
+                ctx.font = `500 12px sans-serif`; ctx.textAlign = 'center';
+                ctx.fillText('⚠ High beam: 100,000+ lux', W * 0.68, H * 0.72);
+                ctx.fillText('⚠ Reaction time: 0 seconds', W * 0.68, H * 0.77);
+            }
+        }
+
+        // ===================== SCENE 2 — FRONT OF CAR (SENSORS) =====================
+        function drawScene2() {
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            sky('#030308', '#080812');
+            stars(0.4);
+
+            // Car front face - 3/4 perspective
+            const cx = W * 0.5, cy = H * 0.55;
+            const cw = W * 0.55, ch = H * 0.3;
+
+            // Car body front
+            ctx.fillStyle = '#081510';
+            ctx.beginPath(); ctx.roundRect(cx - cw / 2, cy - ch, cw, ch, 16); ctx.fill();
+            ctx.strokeStyle = 'rgba(29,158,117,0.3)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.roundRect(cx - cw / 2, cy - ch, cw, ch, 16); ctx.stroke();
+
+            // Windshield
+            ctx.fillStyle = 'rgba(100,180,220,0.12)';
+            ctx.strokeStyle = 'rgba(100,180,220,0.4)'; ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(cx - cw * 0.35, cy - ch + 8);
+            ctx.lineTo(cx + cw * 0.35, cy - ch + 8);
+            ctx.lineTo(cx + cw * 0.28, cy - ch * 0.35);
+            ctx.lineTo(cx - cw * 0.28, cy - ch * 0.35);
+            ctx.closePath(); ctx.fill(); ctx.stroke();
+
+            // 5 LDR sensors
+            const ldrY = cy - ch + 14;
+            const ldrPositions = [-0.3, -0.15, 0, 0.15, 0.3];
+            const ldrNames = ['L', 'C-L', 'C', 'C-R', 'R'];
+
+            ldrPositions.forEach((ox, i) => {
+                const la = clamp((sceneT - 20 - i * 10) / 25, 0, 1);
+                const lx = cx + cw * ox, ly = ldrY;
+                const isLit = i < 2; // left sensors lit (glare from left)
+
+                // glow
+                if (isLit && sceneT > 60) {
+                    const ga = clamp((sceneT - 60) / 30, 0, 1);
+                    ctx.fillStyle = `rgba(252,222,90,${ga * 0.3 * Math.sin(globalT * 0.06 + i) * 0.5 + ga * 0.2})`;
+                    ctx.beginPath(); ctx.arc(lx, ly, 20, 0, Math.PI * 2); ctx.fill();
+                }
+
+                ctx.globalAlpha = la;
+                ctx.fillStyle = isLit && sceneT > 60 ? '#FCDE5A' : '#c8b060';
+                ctx.strokeStyle = isLit && sceneT > 60 ? 'rgba(252,222,90,0.8)' : 'rgba(200,180,96,0.4)';
+                ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.arc(lx, ly, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = isLit && sceneT > 60 ? '#8b6a00' : '#666';
+                ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText(ldrNames[i], lx, ly + 3);
+
+                // label
+                if (sceneT > 80) {
+                    const txt = isLit ? `${i === 0 ? '~1kΩ' : '~3kΩ'}` : '~1MΩ';
+                    ctx.fillStyle = isLit ? 'rgba(252,222,90,0.8)' : 'rgba(200,200,200,0.3)';
+                    ctx.font = '9px sans-serif';
+                    ctx.fillText(txt, lx, ly + 20);
+                }
+                ctx.globalAlpha = 1;
+            });
+
+            // Headlights (low beam)
+            [cx - cw * 0.4, cx + cw * 0.4].forEach(lx => {
+                ctx.fillStyle = 'rgba(200,230,255,0.7)';
+                ctx.beginPath(); ctx.ellipse(lx, cy - 12, 22, 14, 0, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = 'rgba(255,255,255,0.9)';
+                ctx.beginPath(); ctx.arc(lx, cy - 12, 8, 0, Math.PI * 2); ctx.fill();
+                const lg = ctx.createRadialGradient(lx, cy - 12, 0, lx, cy + 20, 60);
+                lg.addColorStop(0, 'rgba(200,220,255,0.3)');
+                lg.addColorStop(1, 'rgba(180,200,255,0)');
+                ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(lx, cy + 20, 60, 0, Math.PI * 2); ctx.fill();
+            });
+
+            // Oncoming glare from left
+            if (sceneT > 30) {
+                const ga = clamp((sceneT - 30) / 30, 0, 1);
+                const gg = ctx.createRadialGradient(0, cy - ch * 0.6, 0, 0, cy - ch * 0.6, W * 0.6);
+                gg.addColorStop(0, `rgba(255,230,80,${0.5 * ga})`);
+                gg.addColorStop(0.3, `rgba(255,200,50,${0.2 * ga})`);
+                gg.addColorStop(1, 'rgba(255,180,30,0)');
+                ctx.fillStyle = gg;
+                ctx.beginPath(); ctx.arc(0, cy - ch * 0.6, W * 0.6, 0, Math.PI * 2); ctx.fill();
+            }
+
+            // Hood
+            ctx.fillStyle = '#051a10';
+            ctx.beginPath(); ctx.roundRect(cx - cw * 0.45, cy - ch * 0.15, cw * 0.9, ch * 0.15 + 20, 4); ctx.fill();
+
+            // Label
+            floatLabel(cx, cy - ch - 28, '5 LDR Sensor Array', 'Detecting glare from left zone', '#FCDE5A', f);
+        }
+
+        // ===================== SCENE 3 — DASHBOARD INSIDE =====================
+        function drawScene3() {
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            sky('#020208', '#06060e');
+
+            // Dashboard bg
+            const dg = ctx.createLinearGradient(0, H * 0.5, 0, H);
+            dg.addColorStop(0, '#0a0a0f'); dg.addColorStop(1, '#141418');
+            ctx.fillStyle = dg; ctx.fillRect(0, H * 0.5, W, H * 0.5);
+
+            // Dashboard surface
+            ctx.fillStyle = '#111118';
+            ctx.beginPath(); ctx.roundRect(W * 0.02, H * 0.52, W * 0.96, H * 0.42, 12); ctx.fill();
+
+            // Windshield view at top
+            const wg = ctx.createLinearGradient(0, 0, 0, H * 0.52);
+            wg.addColorStop(0, '#030308'); wg.addColorStop(1, '#0a0a14');
+            ctx.fillStyle = wg; ctx.fillRect(0, 0, W, H * 0.52);
+
+            // Road through windshield (partially blocked by glare)
+            drawRoadThroughWindshield();
+
+            // Windshield pillar lines
+            ctx.strokeStyle = 'rgba(40,40,60,0.8)'; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.moveTo(W * 0.18, 0); ctx.lineTo(W * 0.02, H * 0.52); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(W * 0.82, 0); ctx.lineTo(W * 0.98, H * 0.52); ctx.stroke();
+
+            // Glare on windshield
+            const pulse = Math.sin(globalT * 0.05) * 0.05 + 0.95;
+            const gg2 = ctx.createRadialGradient(W * 0.28, H * 0.22, 0, W * 0.28, H * 0.22, W * 0.38 * pulse);
+            gg2.addColorStop(0, `rgba(255,240,120,${0.85 * f})`);
+            gg2.addColorStop(0.15, `rgba(255,210,60,${0.55 * f})`);
+            gg2.addColorStop(0.4, `rgba(255,180,20,${0.2 * f})`);
+            gg2.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = gg2;
+            ctx.beginPath(); ctx.arc(W * 0.28, H * 0.22, W * 0.38 * pulse, 0, Math.PI * 2); ctx.fill();
+
+            // LCD STRIP darkening glare zone
+            if (sceneT > 50) {
+                const la = clamp((sceneT - 50) / 30, 0, 1);
+                ctx.fillStyle = `rgba(15,15,20,${la * 0.95})`;
+                ctx.beginPath(); ctx.roundRect(W * 0.2, H * 0.05, W * 0.08, H * 0.42, 4); ctx.fill();
+                ctx.strokeStyle = `rgba(220,50,50,${la * 0.8})`; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.roundRect(W * 0.2, H * 0.05, W * 0.08, H * 0.42, 4); ctx.stroke();
+                // LCD label
+                ctx.fillStyle = `rgba(220,80,80,${la})`; ctx.font = '500 10px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText('LCD', W * 0.24, H * 0.28);
+            }
+
+            // ARDUINO on dashboard
+            const ard_x = W * 0.08, ard_y = H * 0.56;
+            if (f > 0.3) {
+                drawMiniArduino(ard_x, ard_y, W * 0.18, H * 0.12, f);
+            }
+
+            // Signal flow lines
+            if (sceneT > 60) {
+                const sa = clamp((sceneT - 60) / 30, 0, 1);
+                // LDR to Arduino
+                drawSignalLine(W * 0.24, H * 0.05, ard_x + W * 0.09, ard_y, '#FCDE5A', sa, true);
+                // Arduino to Servo
+                drawSignalLine(ard_x + W * 0.18, ard_y + H * 0.06, W * 0.52, H * 0.6, '#60D0A0', sa, true);
+            }
+
+            // Servo on dashboard
+            if (sceneT > 40 && f > 0.3) {
+                drawMiniServo(W * 0.52, H * 0.56, W * 0.14, H * 0.12, clamp((sceneT - 40) / 30, 0, 1));
+            }
+
+            // Info readout
+            if (sceneT > 80) {
+                const ia = clamp((sceneT - 80) / 20, 0, 1);
+                ctx.fillStyle = `rgba(10,20,10,${ia * 0.9})`;
+                ctx.strokeStyle = `rgba(29,158,117,${ia * 0.5})`; ctx.lineWidth = 0.5;
+                ctx.beginPath(); ctx.roundRect(W * 0.7, H * 0.54, W * 0.27, H * 0.38, 8); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = `rgba(29,158,117,${ia})`; ctx.font = '500 11px monospace'; ctx.textAlign = 'left';
+                const lines = [
+                    'LDR0: 342  ← BRIGHT',
+                    'LDR1: 410  ← LIT',
+                    'LDR2: 870  clear',
+                    'LDR3: 880  clear',
+                    'LDR4: 875  clear',
+                    '─────────────────',
+                    'ZONE: 0 (LEFT)',
+                    'SERVO: 20°',
+                    'STATUS: BLOCKING',
+                ];
+                lines.forEach((l, i) => {
+                    const c = i === 0 ? '#FCDE5A' : i === 1 ? 'rgba(252,200,80,0.7)' : i > 5 ? '#1D9E75' : 'rgba(255,255,255,0.3)';
+                    ctx.fillStyle = c; ctx.font = `${i === 6 || i === 7 || i === 8 ? '500 ' : ''}10px monospace`;
+                    ctx.fillText(l, W * 0.72, H * 0.58 + i * H * 0.033);
+                });
+            }
+        }
+
+        // ===================== SCENE 4 — WINDSHIELD CLOSE-UP =====================
+        function drawScene4() {
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            sky('#020206', '#050510');
+            stars(0.3);
+
+            // Large windshield view
+            const wx = W * 0.1, wy = H * 0.08, ww = W * 0.8, wh = H * 0.75;
+
+            // Glass background
+            ctx.fillStyle = 'rgba(8,12,20,0.95)';
+            ctx.strokeStyle = 'rgba(80,100,140,0.4)'; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.roundRect(wx, wy, ww, wh, 16); ctx.fill(); ctx.stroke();
+
+            // Glare coming from left
+            const gg = ctx.createRadialGradient(wx + 30, wy + wh * 0.4, 0, wx + 30, wy + wh * 0.4, ww * 0.7);
+            gg.addColorStop(0, `rgba(255,240,100,${0.7 * f})`);
+            gg.addColorStop(0.2, `rgba(255,210,50,${0.4 * f})`);
+            gg.addColorStop(0.5, `rgba(255,180,20,${0.1 * f})`);
+            gg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = gg;
+            ctx.beginPath(); ctx.roundRect(wx, wy, ww, wh, 16); ctx.fill();
+
+            // Road scene (visible on right side)
+            ctx.fillStyle = 'rgba(12,12,22,0.8)';
+            ctx.beginPath(); ctx.roundRect(wx + ww * 0.35, wy + 4, ww * 0.62, wh - 8, 12); ctx.fill();
+
+            // Road lines visible through right side
+            ctx.strokeStyle = 'rgba(255,255,100,0.15)'; ctx.lineWidth = 1;
+            for (let i = 0; i < 5; i++) {
+                ctx.beginPath();
+                ctx.moveTo(wx + ww * 0.6, wy + wh * 0.3 + i * wh * 0.12);
+                ctx.lineTo(wx + ww * 0.6, wy + wh * 0.3 + (i + 0.5) * wh * 0.12);
+                ctx.stroke();
+            }
+
+            // Pedestrian visible on right (clear) side
+            if (sceneT > 40) {
+                const pa = clamp((sceneT - 40) / 30, 0, 1);
+                const px = wx + ww * 0.72, py = wy + wh * 0.45;
+                ctx.fillStyle = `rgba(255,200,150,${pa * 0.9})`;
+                ctx.beginPath(); ctx.arc(px, py - 18, 6, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = `rgba(100,150,200,${pa * 0.9})`;
+                ctx.beginPath(); ctx.roundRect(px - 5, py - 12, 10, 20, 2); ctx.fill();
+                ctx.fillStyle = `rgba(29,158,117,${pa})`; ctx.font = '500 10px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText('Visible!', px, py + 16);
+            }
+
+            // LCD STRIP - THE STAR
+            const stripX = wx + ww * 0.12;
+            const stripW = ww * 0.09;
+            const stripH = wh - 8;
+
+            // Strip background (clear state)
+            ctx.fillStyle = 'rgba(180,210,240,0.08)';
+            ctx.beginPath(); ctx.roundRect(stripX, wy + 4, stripW, stripH, 6); ctx.fill();
+
+            // Darkened LCD
+            if (sceneT > 30) {
+                const la = clamp((sceneT - 30) / 25, 0, 1);
+                ctx.fillStyle = `rgba(8,8,12,${la * 0.97})`;
+                ctx.beginPath(); ctx.roundRect(stripX, wy + 4, stripW, stripH, 6); ctx.fill();
+
+                // LCD texture
+                for (let i = 0; i < 8; i++) {
+                    ctx.fillStyle = `rgba(30,30,40,${la * 0.5})`;
+                    ctx.beginPath(); ctx.roundRect(stripX + 4, wy + 8 + i * (stripH / 8), stripW - 8, stripH / 8 - 3, 2); ctx.fill();
+                }
+                ctx.strokeStyle = `rgba(220,60,60,${la * 0.9})`; ctx.lineWidth = 1.5;
+                ctx.beginPath(); ctx.roundRect(stripX, wy + 4, stripW, stripH, 6); ctx.stroke();
+
+                // Servo horn indicator
+                const angle = lerp(90, 20, la);
+                const sx = stripX + stripW / 2, sy = wy + wh * 0.5;
+                ctx.strokeStyle = `rgba(94,184,255,${la * 0.7})`; ctx.lineWidth = 2;
+                ctx.save(); ctx.translate(sx, sy);
+                ctx.rotate((angle - 90) * Math.PI / 180);
+                ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -24); ctx.stroke();
+                ctx.fillStyle = `rgba(94,184,255,${la})`;
+                ctx.beginPath(); ctx.arc(0, -24, 4, 0, Math.PI * 2); ctx.fill();
+                ctx.restore();
+
+                // Labels
+                ctx.fillStyle = `rgba(220,60,60,${la})`; ctx.font = '500 11px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText('LCD', stripX + stripW / 2, wy + wh + 18);
+                ctx.fillStyle = `rgba(220,60,60,${la * 0.7})`; ctx.font = '9px sans-serif';
+                ctx.fillText('BLOCKING', stripX + stripW / 2, wy + wh + 30);
+            }
+
+            // Measurement arrows
+            if (sceneT > 60) {
+                const ma = clamp((sceneT - 60) / 25, 0, 1);
+                // arrow showing blocked zone width
+                ctx.strokeStyle = `rgba(255,255,255,${ma * 0.4})`; ctx.lineWidth = 1;
+                ctx.setLineDash([3, 3]);
+                ctx.beginPath(); ctx.moveTo(stripX, wy + wh + 40); ctx.lineTo(stripX + stripW, wy + wh + 40); ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = `rgba(255,255,255,${ma * 0.6})`; ctx.font = '10px sans-serif'; ctx.textAlign = 'center';
+                ctx.fillText('~4cm', stripX + stripW / 2, wy + wh + 55);
+                ctx.fillText('<3% of windshield', stripX + stripW / 2, wy + wh + 67);
+            }
+
+            floatLabel(wx + ww / 2, wy - 22, 'LCD Polarized Strip in Action', 'Glare zone blocked. Road ahead clear.', '#FF7070', f);
+        }
+
+        // ===================== SCENE 5 — DRIVER POV SYSTEM ON =====================
+        function drawScene5() {
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            sky('#030310', '#08080f');
+            stars(0.4);
+            drawWindshieldFrame(true);
+
+            // Road through windshield — CLEAR
+            const rg = ctx.createLinearGradient(0, H * 0.42, 0, H * 0.92);
+            rg.addColorStop(0, '#0c0c18'); rg.addColorStop(1, '#141425');
+            ctx.fillStyle = rg;
+            ctx.beginPath();
+            ctx.moveTo(W * 0.18, H * 0.42); ctx.lineTo(W * 0.82, H * 0.42);
+            ctx.lineTo(W * 0.95, H * 0.92); ctx.lineTo(W * 0.05, H * 0.92);
+            ctx.closePath(); ctx.fill();
+
+            // Road markings clearly visible
+            ctx.setLineDash([20, 15]);
+            ctx.strokeStyle = 'rgba(255,255,100,0.2)'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(W * 0.5, H * 0.42); ctx.lineTo(W * 0.5, H * 0.92); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.strokeStyle = 'rgba(255,220,50,0.15)'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.moveTo(W * 0.25, H * 0.42); ctx.lineTo(W * 0.18, H * 0.92); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(W * 0.75, H * 0.42); ctx.lineTo(W * 0.82, H * 0.92); ctx.stroke();
+
+            // Trees visible on sides
+            [[0.12, 0.7], [0.88, 0.65], [0.15, 0.85], [0.85, 0.8]].forEach(([tx, ty]) => {
+                ctx.fillStyle = 'rgba(10,35,15,0.7)';
+                ctx.beginPath(); ctx.arc(tx * W, ty * H, 18, 0, Math.PI * 2); ctx.fill();
+            });
+
+            // Pedestrian CLEARLY visible
+            const px = W * 0.65, py = H * 0.6;
+            ctx.fillStyle = 'rgba(255,200,150,0.9)';
+            ctx.beginPath(); ctx.arc(px, py - 25, 10, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(80,120,180,0.9)';
+            ctx.beginPath(); ctx.roundRect(px - 8, py - 14, 16, 28, 3); ctx.fill();
+            ctx.fillStyle = 'rgba(29,158,117,0.9)'; ctx.font = '500 11px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('✓ Visible!', px, py + 20);
+
+            // Oncoming car visible but glare blocked
+            ctx.fillStyle = 'rgba(15,8,35,0.9)';
+            ctx.beginPath(); ctx.roundRect(W * 0.26, H * 0.47, W * 0.12, H * 0.07, 4); ctx.fill();
+            ctx.fillStyle = 'rgba(255,230,80,0.4)';
+            ctx.beginPath(); ctx.arc(W * 0.285, H * 0.5, 5, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.arc(W * 0.355, H * 0.5, 5, 0, Math.PI * 2); ctx.fill();
+
+            // LCD strip (dark zone — small)
+            if (sceneT > 20) {
+                const la = clamp((sceneT - 20) / 25, 0, 1);
+                ctx.fillStyle = `rgba(10,10,15,${la * 0.95})`;
+                ctx.beginPath(); ctx.roundRect(W * 0.22, H * 0.42, W * 0.065, H * 0.5, 3); ctx.fill();
+                ctx.strokeStyle = `rgba(220,60,60,${la * 0.6})`; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.roundRect(W * 0.22, H * 0.42, W * 0.065, H * 0.5, 3); ctx.stroke();
+                ctx.fillStyle = `rgba(220,80,80,${la})`; ctx.font = '9px sans-serif'; ctx.textAlign = 'center';
+                ctx.save(); ctx.translate(W * 0.253, H * 0.67); ctx.rotate(-Math.PI / 2);
+                ctx.fillText('LCD ACTIVE', 0, 0); ctx.restore();
+            }
+
+            // Residual glow (blocked)
+            const rg2 = ctx.createRadialGradient(W * 0.3, H * 0.5, 0, W * 0.3, H * 0.5, W * 0.15);
+            rg2.addColorStop(0, `rgba(255,230,80,${0.15 * f})`);
+            rg2.addColorStop(1, 'rgba(255,200,50,0)');
+            ctx.fillStyle = rg2; ctx.beginPath(); ctx.arc(W * 0.3, H * 0.5, W * 0.15, 0, Math.PI * 2); ctx.fill();
+
+            // Green protection glow on frame
+            const pulse = Math.sin(globalT * 0.05) * 0.15 + 0.85;
+            ctx.strokeStyle = `rgba(29,158,117,${0.5 * f * pulse})`; ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.roundRect(W * 0.16, H * 0.42, W * 0.68, H * 0.5, 8); ctx.stroke();
+
+            floatLabel(W / 2, H * 0.38, 'NightShield ACTIVE — Road clearly visible', 'Pedestrian detected. Glare blocked in specific zone only.', '#1D9E75', f);
+        }
+
+        // ===================== SCENE 6 — FULL OVERVIEW =====================
+        function drawScene6() {
+            const f = easeOut(clamp(sceneT / 30, 0, 1));
+            const bg = ctx.createLinearGradient(0, 0, W, H);
+            bg.addColorStop(0, '#03030e'); bg.addColorStop(1, '#080818');
+            ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+            stars(0.4);
+
+            // Title
+            ctx.globalAlpha = f;
+            ctx.fillStyle = 'rgba(255,255,255,0.04)';
+            ctx.beginPath(); ctx.roundRect(W * 0.02, 10, W * 0.96, H - 20, 14); ctx.fill();
+
+            ctx.fillStyle = '#fff'; ctx.font = `500 ${H * 0.045}px sans-serif`; ctx.textAlign = 'center';
+            ctx.fillText('NightShield', W / 2, H * 0.1);
+            ctx.fillStyle = 'rgba(29,158,117,0.9)'; ctx.font = `${H * 0.025}px sans-serif`;
+            ctx.fillText('Automatic High Beam Glare Blocker', W / 2, H * 0.15);
+
+            // Flow diagram
+            const nodes = [
+                { x: 0.1, icon: '💡', name: 'High Beam', sub: 'Detected', color: '#FCDE5A' },
+                { x: 0.28, icon: '👁', name: 'LDR Array', sub: '5 sensors', color: '#FFA050' },
+                { x: 0.46, icon: '🧠', name: 'Arduino', sub: '50ms process', color: '#60D0A0' },
+                { x: 0.64, icon: '⚙️', name: 'Servo', sub: 'Rotates strip', color: '#5EB8FF' },
+                { x: 0.82, icon: '🔲', name: 'LCD Strip', sub: 'Zone blocked', color: '#FF7070' },
+            ];
+
+            const ny = H * 0.42;
+            nodes.forEach((n, i) => {
+                const na = clamp((sceneT - 20 - i * 15) / 30, 0, 1);
+                ctx.globalAlpha = na * f;
+                const nx = W * n.x;
+
+                // glow
+                ctx.fillStyle = n.color + '22';
+                ctx.beginPath(); ctx.arc(nx, ny, 32, 0, Math.PI * 2); ctx.fill();
+
+                // circle
+                ctx.fillStyle = n.color + '33';
+                ctx.strokeStyle = n.color; ctx.lineWidth = 1.5;
+                ctx.beginPath(); ctx.arc(nx, ny, 26, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+                // icon
+                ctx.font = `${H * 0.04}px sans-serif`; ctx.textAlign = 'center';
+                ctx.fillText(n.icon, nx, ny + 6);
+
+                ctx.fillStyle = '#fff'; ctx.font = `500 10px sans-serif`;
+                ctx.fillText(n.name, nx, ny + 42);
+                ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '9px sans-serif';
+                ctx.fillText(n.sub, nx, ny + 54);
+
+                // arrow
+                if (i < nodes.length - 1) {
+                    const nar = clamp((sceneT - 30 - i * 15) / 20, 0, 1);
+                    ctx.globalAlpha = nar * f * 0.8;
+                    ctx.strokeStyle = n.color; ctx.lineWidth = 1.5;
+                    ctx.setLineDash([5, 4]);
+                    ctx.beginPath(); ctx.moveTo(nx + 30, ny); ctx.lineTo(W * nodes[i + 1].x - 30, ny); ctx.stroke();
+                    ctx.setLineDash([]);
+                    // arrowhead
+                    const ax = W * nodes[i + 1].x - 30;
+                    ctx.fillStyle = n.color;
+                    ctx.beginPath(); ctx.moveTo(ax, ny); ctx.lineTo(ax - 8, ny - 4); ctx.lineTo(ax - 8, ny + 4); ctx.closePath(); ctx.fill();
+                }
+            });
+
+            // Stats
+            const stats = [
+                { l: 'Total Cost', v: '₹960', c: '#60D0A0' },
+                { l: 'Response', v: '<100ms', c: '#5EB8FF' },
+                { l: 'Vision Lost', v: '<3%', c: '#FCDE5A' },
+                { l: 'Works on', v: 'Any Car', c: '#FF7070' },
+                { l: 'Competitors', v: '0', c: '#CF9FFF' },
+            ];
+
+            stats.forEach((s, i) => {
+                const sa = clamp((sceneT - 80 - i * 10) / 25, 0, 1);
+                ctx.globalAlpha = sa * f;
+                const sx = W * (0.09 + i * 0.185);
+                ctx.fillStyle = 'rgba(255,255,255,0.04)';
+                ctx.strokeStyle = s.c + '44'; ctx.lineWidth = 0.5;
+                ctx.beginPath(); ctx.roundRect(sx, H * 0.72, W * 0.16, H * 0.18, 8); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = s.c; ctx.font = `500 ${H * 0.04}px sans-serif`; ctx.textAlign = 'center';
+                ctx.fillText(s.v, sx + W * 0.08, H * 0.72 + H * 0.1);
+                ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '9px sans-serif';
+                ctx.fillText(s.l, sx + W * 0.08, H * 0.72 + H * 0.14);
+            });
+
+            // Bottom tagline
+            if (sceneT > 120) {
+                const ta = clamp((sceneT - 120) / 25, 0, 1);
+                ctx.globalAlpha = ta * f;
+                ctx.fillStyle = 'rgba(29,158,117,0.8)'; ctx.font = `500 ${H * 0.025}px sans-serif`; ctx.textAlign = 'center';
+                ctx.fillText('"Every solution needs the other driver to cooperate. Ours doesn\'t."', W / 2, H * 0.94);
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        // ===================== HELPERS =====================
+        function drawWindshieldFrame(systemOn) {
+            // A-pillars
+            ctx.fillStyle = '#1a1a28';
+            ctx.beginPath();
+            ctx.moveTo(0, 0); ctx.lineTo(W * 0.2, 0); ctx.lineTo(W * 0.18, H * 0.42); ctx.lineTo(0, H * 0.55); ctx.closePath(); ctx.fill();
+            ctx.beginPath();
+            ctx.moveTo(W, 0); ctx.lineTo(W * 0.8, 0); ctx.lineTo(W * 0.82, H * 0.42); ctx.lineTo(W, H * 0.55); ctx.closePath(); ctx.fill();
+            // top bar
+            ctx.fillStyle = '#141420';
+            ctx.beginPath(); ctx.roundRect(0, 0, W, H * 0.08, 4); ctx.fill();
+            // bottom dash
+            ctx.fillStyle = '#0e0e1a';
+            ctx.beginPath(); ctx.roundRect(0, H * 0.88, W, H * 0.12, 0); ctx.fill();
+            // steering wheel
+            ctx.strokeStyle = '#222230'; ctx.lineWidth = 12;
+            ctx.beginPath(); ctx.arc(W * 0.5, H * 1.05, W * 0.12, Math.PI * 1.2, Math.PI * 1.8); ctx.stroke();
+            ctx.strokeStyle = '#1a1a28'; ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.arc(W * 0.5, H * 1.05, W * 0.12, Math.PI * 1.2, Math.PI * 1.8); ctx.stroke();
+            // system indicator
+            if (systemOn) {
+                const pulse = Math.sin(globalT * 0.08) * 0.3 + 0.7;
+                ctx.fillStyle = `rgba(29,158,117,${pulse * 0.9})`;
+                ctx.beginPath(); ctx.arc(W * 0.85, H * 0.06, 5, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = 'rgba(29,158,117,0.7)'; ctx.font = '500 9px sans-serif'; ctx.textAlign = 'right';
+                ctx.fillText('NIGHTSHIELD ON', W * 0.82, H * 0.065);
+            }
+        }
+
+        function drawRoadThroughWindshield() {
+            const rg = ctx.createLinearGradient(0, H * 0.1, 0, H * 0.5);
+            rg.addColorStop(0, '#05050e'); rg.addColorStop(1, '#0a0a18');
+            ctx.fillStyle = rg;
+            ctx.beginPath();
+            ctx.moveTo(W * 0.18, H * 0.08); ctx.lineTo(W * 0.82, H * 0.08);
+            ctx.lineTo(W * 0.95, H * 0.5); ctx.lineTo(W * 0.05, H * 0.5);
+            ctx.closePath(); ctx.fill();
+        }
+
+        function drawMiniArduino(x, y, w, h, alpha) {
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = '#0f3d0f';
+            ctx.strokeStyle = '#1D9E75'; ctx.lineWidth = 0.5;
+            ctx.beginPath(); ctx.roundRect(x, y, w, h, 4); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#111'; ctx.beginPath(); ctx.roundRect(x + w * 0.25, y + h * 0.2, w * 0.5, h * 0.5, 2); ctx.fill();
+            ctx.fillStyle = 'rgba(29,158,117,0.8)'; ctx.font = 'bold 8px monospace'; ctx.textAlign = 'center';
+            ctx.fillText('NANO', x + w / 2, y + h * 0.52);
+            // blinking LED
+            const bl = Math.sin(globalT * 0.15) > 0;
+            ctx.fillStyle = bl ? '#FCDE5A' : '#333';
+            ctx.beginPath(); ctx.arc(x + w * 0.8, y + h * 0.25, 3, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '8px sans-serif';
+            ctx.fillText('Arduino Nano', x + w / 2, y + h + 12);
+            ctx.globalAlpha = 1;
+        }
+
+        function drawMiniServo(x, y, w, h, alpha) {
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = '#0a2040';
+            ctx.strokeStyle = '#5EB8FF'; ctx.lineWidth = 0.5;
+            ctx.beginPath(); ctx.roundRect(x, y, w, h, 4); ctx.fill(); ctx.stroke();
+            const angle = lerp(90, 20, Math.min(1, sceneT / 60));
+            const sx = x + w * 0.35, sy = y + h * 0.5;
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+            ctx.save(); ctx.translate(sx, sy);
+            ctx.rotate((angle - 90) * Math.PI / 180);
+            ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -h * 0.35); ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = '#5EB8FF'; ctx.font = 'bold 8px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('SG90', x + w * 0.75, y + h * 0.55);
+            ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.font = '8px sans-serif';
+            ctx.fillText('Servo Motor', x + w / 2, y + h + 12);
+            ctx.globalAlpha = 1;
+        }
+
+        function drawSignalLine(x1, y1, x2, y2, color, alpha, animated) {
+            ctx.globalAlpha = alpha * 0.7;
+            const dashOffset = animated ? -(globalT * 2 % 30) : 0;
+            ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+            ctx.setLineDash([6, 4]); ctx.lineDashOffset = dashOffset;
+            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+            ctx.setLineDash([]); ctx.lineDashOffset = 0;
+            ctx.globalAlpha = 1;
+        }
+
+        function floatLabel(x, y, title, sub, color, alpha) {
+            ctx.globalAlpha = alpha;
+            const tw = Math.max(ctx.measureText(title).width, ctx.measureText(sub).width) + 24;
+            ctx.fillStyle = 'rgba(0,0,0,0.8)';
+            ctx.strokeStyle = color + '66'; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.roundRect(x - tw / 2, y - 8, tw, sub ? 36 : 22, 6); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = color; ctx.font = '500 11px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText(title, x, y + 8);
+            if (sub) { ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.font = '9px sans-serif'; ctx.fillText(sub, x, y + 22); }
+            ctx.globalAlpha = 1;
+        }
+
+        // ===================== MAIN LOOP =====================
+        const drawFns = [drawScene0, drawScene1, drawScene2, drawScene3, drawScene4, drawScene5, drawScene6];
+
+        function loop() {
+            ctx.clearRect(0, 0, W, H);
+            drawFns[scene]();
+            globalT++; sceneT++;
+            requestAnimationFrame(loop);
+        }
+        loop();
+    </script>
+</body>
+
+</html>
